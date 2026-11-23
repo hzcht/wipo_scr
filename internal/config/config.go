@@ -157,6 +157,16 @@ type Config struct {
 	TaskPauseMS       int `toml:"task_pause_ms"`
 	TaskPauseJitterMS int `toml:"task_pause_jitter_ms"`
 
+	// FailPauseMS / FailPauseJitterMS is the idle pause a worker takes after a
+	// failed attempt before retrying it. Pacing between submits still
+	// throttles the IP, so this sleep is mostly idle time — the measured run
+	// lost ~77% of worker time to retry waits, and the wait between a failure
+	// and the next try is a part of that. Tunable: an operator whose proxy
+	// pool is big and stable can lower it, one fighting WIPO blocks should
+	// raise it.
+	FailPauseMS       int `toml:"fail_pause_ms"`
+	FailPauseJitterMS int `toml:"fail_pause_jitter_ms"`
+
 	// NavTimeoutMS caps a single page load, ResultsTimeoutMS caps the wait for
 	// a results grid to appear or change. Both are what a healthy link needs; a
 	// slow proxy gets them scaled by the pool's measured latency, against
@@ -230,14 +240,14 @@ func (c Config) Watchdog() time.Duration {
 func DefaultConfig() Config {
 	return Config{
 		Input:        "task.txt",
-		DataDir:      "./data",
-		ResultsFile:  "results.txt",
-		RowsFile:     "trademarks.tsv",
+		DataDir:      "results/data",
+		ResultsFile:  "results/results.txt",
+		RowsFile:     "results/trademarks.tsv",
 		RowsMaxBytes: 256 << 20, // 256 MiB
 		SweepSecs:    180,       // reap a leftover window within three minutes
-		DoneFile:     "done.lst",
-		FailedFile:   "failed.lst",
-		ShortFile:    "short.lst",
+		DoneFile:     "results/done.lst",
+		FailedFile:   "results/failed.lst",
+		ShortFile:    "results/short.lst",
 
 		Threads:     3,
 		SplitPages:  false,
@@ -258,9 +268,10 @@ func DefaultConfig() Config {
 
 		RowsPerPage: 100,
 		MaxPages:    0,
-		// Two pages in flight is the conservative default: it overlaps the
-		// round trips without doubling the request rate from one IP.
-		PrefetchPages: 2,
+		// Three pages in flight overlaps the round trips noticeably better
+		// than two without materially raising the per-IP request rate, since
+		// the site's own per-query pacing stays the bottleneck.
+		PrefetchPages: 3,
 		StartPage:     0,
 		EndPage:       0,
 
@@ -268,6 +279,8 @@ func DefaultConfig() Config {
 		SubmitJitterMS:    2500,
 		TaskPauseMS:       2000,
 		TaskPauseJitterMS: 4000,
+		FailPauseMS:       1000,
+		FailPauseJitterMS: 2000,
 
 		NavTimeoutMS:     120000,
 		ResultsTimeoutMS: 180000,
@@ -349,6 +362,8 @@ func (c *Config) ParseFlags(fs *flag.FlagSet) {
 	proxyProbeURL := fs.String("proxy-probe-url", "", "URL fetched through every proxy during the precheck")
 	submitJitter := fs.Int("submit-jitter", 0, "random extra ms on top of the submit gap")
 	taskPauseJitter := fs.Int("task-pause-jitter", 0, "random extra ms on top of the pause between queries")
+	failPause := fs.Int("fail-pause", 0, "ms a worker pauses after a failed attempt before retrying it (0 = default 1000)")
+	failPauseJitter := fs.Int("fail-pause-jitter", 0, "random extra ms on top of the fail pause (0 = no jitter)")
 	errorsTemplate := fs.String("errors-template", "", "file with error markers 'action@::@text', one per line")
 	pauseAll := fs.Int("pause-all-duration", 0, "seconds every worker pauses on a pauseAll marker")
 	fs.Parse(os.Args[1:])
@@ -448,6 +463,10 @@ func (c *Config) ParseFlags(fs *flag.FlagSet) {
 			c.SubmitJitterMS = *submitJitter
 		case "task-pause-jitter":
 			c.TaskPauseJitterMS = *taskPauseJitter
+		case "fail-pause":
+			c.FailPauseMS = *failPause
+		case "fail-pause-jitter":
+			c.FailPauseJitterMS = *failPauseJitter
 		case "pause-all-duration":
 			c.AllThreadsPauseDuration = *pauseAll
 		case "headless":
@@ -524,6 +543,10 @@ func (c *Config) Validate() error {
 			c.TimeoutScaleMax, c.TimeoutScaleMin)
 	case c.AllThreadsPauseDuration < 0:
 		return errors.New("all_threads_pause_duration must be >= 0")
+	case c.FailPauseMS < 0:
+		return errors.New("fail_pause_ms must be >= 0")
+	case c.FailPauseJitterMS < 0:
+		return errors.New("fail_pause_jitter_ms must be >= 0")
 	}
 	return nil
 }

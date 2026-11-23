@@ -292,7 +292,7 @@ func (w *worker) handle(t queue.Task) {
 		if !w.healthy() && !w.deps.Cfg.Replay() {
 			if err := w.launch(false); err != nil {
 				log.Printf("task %q attempt %d: relaunch failed: %v -> requeued", t.Name, t.Attempts, err)
-				randomPause(5000, 15000)
+				randomPause(w.deps.Cfg.FailPauseMS, w.deps.Cfg.FailPauseJitterMS)
 				w.deps.Queue.Requeue(t)
 				return
 			}
@@ -418,7 +418,7 @@ func (w *worker) handle(t queue.Task) {
 			w.onBlockHit(t.Name)
 			log.Printf("task %q attempt %d: %v -> requeued (block streak %d, took %s)",
 				t.Name, t.Attempts, res.err, w.blockRuns, took)
-			randomPause(5000, 15000)
+			randomPause(w.deps.Cfg.FailPauseMS, w.deps.Cfg.FailPauseJitterMS)
 			w.deps.Queue.Requeue(t)
 			return
 
@@ -432,7 +432,7 @@ func (w *worker) handle(t queue.Task) {
 				log.Printf("task %q attempt %d: %v -> requeued (forbidden, rotating proxy, took %s)",
 					t.Name, t.Attempts, res.err, took)
 				w.switchProxy()
-				randomPause(5000, 15000)
+				randomPause(w.deps.Cfg.FailPauseMS, w.deps.Cfg.FailPauseJitterMS)
 				if t.Sharded() {
 					w.deps.Shards.Reset(t.Name)
 				}
@@ -469,7 +469,7 @@ func (w *worker) handle(t queue.Task) {
 				default: // KindMaintenance: nobody's fault, so nobody is charged
 					log.Printf("task %q attempt %d: %v -> requeued (took %s)", t.Name, t.Attempts, res.err, took)
 				}
-				randomPause(5000, 15000)
+				randomPause(w.deps.Cfg.FailPauseMS, w.deps.Cfg.FailPauseJitterMS)
 				if t.Sharded() {
 					w.deps.Shards.Reset(t.Name)
 				}
@@ -485,7 +485,7 @@ func (w *worker) handle(t queue.Task) {
 				log.Printf("task %q attempt %d: %v -> requeued (application error, rotating proxy, took %s)",
 					t.Name, t.Attempts, res.err, took)
 				w.switchProxy()
-				randomPause(5000, 15000)
+				randomPause(w.deps.Cfg.FailPauseMS, w.deps.Cfg.FailPauseJitterMS)
 				if t.Sharded() {
 					w.deps.Shards.Reset(t.Name)
 				}
@@ -521,7 +521,7 @@ func (w *worker) handle(t queue.Task) {
 			w.blockRuns = 0
 			log.Printf("task %q attempt %d: %v -> requeued (took %s)", t.Name, t.Attempts, res.err, took)
 			w.switchProxy()
-			randomPause(5000, 15000)
+			randomPause(w.deps.Cfg.FailPauseMS, w.deps.Cfg.FailPauseJitterMS)
 			if t.Sharded() {
 				w.deps.Shards.Reset(t.Name)
 			}
@@ -531,7 +531,7 @@ func (w *worker) handle(t queue.Task) {
 		case res.action == "skip":
 			w.onBlockHit(t.Name)
 			log.Printf("task %q: skip marker %q, requeued (took %s)", t.Name, res.marker, took)
-			randomPause(3000, 8000)
+			randomPause(w.deps.Cfg.FailPauseMS, w.deps.Cfg.FailPauseJitterMS)
 			if t.Sharded() {
 				w.deps.Shards.Reset(t.Name)
 			}
@@ -555,7 +555,7 @@ func (w *worker) handle(t queue.Task) {
 
 		default:
 			log.Printf("task %q: unknown action %q, requeued (took %s)", t.Name, res.action, took)
-			randomPause(5000, 15000)
+			randomPause(w.deps.Cfg.FailPauseMS, w.deps.Cfg.FailPauseJitterMS)
 			if t.Sharded() {
 				w.deps.Shards.Reset(t.Name)
 			}
