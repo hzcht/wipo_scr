@@ -153,6 +153,15 @@ func New(proxies []string, opts Options) *Pool {
 // Len is the number of configured endpoints.
 func (p *Pool) Len() int { return len(p.proxies) }
 
+// Status reports the pool's size and how many endpoints are usable right now:
+// under the failure budget and not cooling down. It is O(n) and meant for the
+// dashboard, never for a request path.
+func (p *Pool) Status() (total, usable int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.proxies), len(p.usableLocked(time.Now()))
+}
+
 // Latency returns the measured step latency for an endpoint, or zero when it has
 // never been measured. An unmeasured endpoint — which includes direct mode until
 // its first timeout — gets the configured timeouts unchanged, because guessing

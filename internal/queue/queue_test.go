@@ -360,3 +360,28 @@ func TestShardTasks(t *testing.T) {
 		}
 	})
 }
+
+// Progress is what the dashboard reads instead of the queue internals: a task
+// waiting for a worker is queued, one in a worker's hands is active, and a
+// requeue must not make the run look finished early.
+func TestQueueProgressCountsWaitingActiveAndTerminal(t *testing.T) {
+	q := NewQueue([]Task{{Name: "a"}, {Name: "b"}, {Name: "c"}}, 2, 0)
+	if got := q.Progress(); got != (Progress{Total: 3, Queued: 3}) {
+		t.Fatalf("fresh queue = %+v, want 3 queued", got)
+	}
+
+	first, ok := q.Get()
+	if !ok {
+		t.Fatal("the queue handed out no task")
+	}
+	if _, ok := q.Get(); !ok {
+		t.Fatal("the queue handed out a single task")
+	}
+	q.Requeue(first) // back in the channel, counted as a retry
+	q.Done()         // the second task reached a terminal state
+
+	want := Progress{Total: 3, Done: 1, Queued: 2, Active: 0, Requeued: 1}
+	if got := q.Progress(); got != want {
+		t.Errorf("Progress = %+v, want %+v", got, want)
+	}
+}

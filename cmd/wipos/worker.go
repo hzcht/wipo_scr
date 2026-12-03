@@ -43,7 +43,8 @@ type Deps struct {
 	Short     *queue.Store // queries whose rows came up short of the pager's count
 	Sink      *site.Sink
 	Collected *atomic.Int64
-	Scripts   []string // stealth payloads, embedded in stealth.go
+	Stats     *runStats // live progress for the dashboard; nil in tests, so every method tolerates it
+	Scripts   []string  // stealth payloads, embedded in stealth.go
 	WG        *sync.WaitGroup
 	Shards    *shardGate // counts finished pieces of a split query
 }
@@ -88,6 +89,11 @@ type worker struct {
 func (w *worker) at(stage string) {
 	w.stage.Store(stage)
 	w.lastBeat.Store(time.Now().UnixNano())
+	// deps is nil in the watchdog test, which builds a bare worker on purpose:
+	// the beat itself must never depend on the dashboard.
+	if w.deps != nil {
+		w.deps.Stats.Stage(w.id, stage)
+	}
 }
 
 // stalledFor is how long the attempt has been without progress.
@@ -277,6 +283,8 @@ func (w *worker) healthy() bool {
 // failed-listed, or dropped. Everything else requeues, so the WaitGroup behind
 // the run can never drain while a query is still in flight.
 func (w *worker) handle(t queue.Task) {
+	w.deps.Stats.Begin(w.id, t.Name, t.Attempts)
+	defer w.deps.Stats.Idle(w.id)
 	for {
 		if t.Attempts >= w.deps.Cfg.MaxAttempts {
 			log.Printf("task %q: max attempts (%d) reached, failed-listed", t.Name, w.deps.Cfg.MaxAttempts)
@@ -286,6 +294,7 @@ func (w *worker) handle(t queue.Task) {
 		}
 		t.Attempts++
 		t.LastAttempt = time.Now().Unix()
+		w.deps.Stats.Attempt(w.id, t.Attempts)
 
 		// In replay mode a missing browser is the normal state — it is opened
 		// on demand by runAttempt's fallback, not a precondition here.
@@ -1085,6 +1094,7 @@ func (w *worker) replayCollect(ctx context.Context, t *queue.Task, c *replay.Cli
 		}
 		pages++
 		lastPage = gridPage
+		w.deps.Stats.Page(len(fresh))
 		log.Printf("task %q: page %d (grid %d, %d-%d of %d), %d new rows, %d in total",
 			t.Name, pages, gridPage, page.Start+1, page.Start+len(page.Rows), count, len(fresh), len(seen))
 		w.at(fmt.Sprintf("replay page %d", gridPage))
@@ -1367,6 +1377,7 @@ func (w *worker) collect(t *queue.Task, pagerText string) (int, int, bool, error
 		}
 		pages++
 		lastPage = gridPage
+		w.deps.Stats.Page(len(fresh))
 		log.Printf("task %q: page %d (grid %d, %d-%d of %d), %d new rows, %d in total",
 			t.Name, pages, gridPage, p.From, p.To, p.Total, len(fresh), len(seen))
 		// Each page is a step over the network, so it is both a progress beat
@@ -1474,6 +1485,7 @@ func (w *worker) switchProxy() {
 		return
 	}
 	w.proxy = next
+	w.deps.Stats.Rotation()
 	// The session is bound to the old IP: its cookies and its idle connections
 	// are worthless now. Dropping it is what makes the next attempt
 	// re-handshake through the new endpoint.
@@ -1494,6 +1506,7 @@ func (w *worker) switchProxy() {
 // row the profile is wiped together with the proxy, because by then the
 // session itself looks wrong.
 func (w *worker) onBlockHit(taskName string) {
+	w.deps.Stats.Block()
 	w.deps.Proxy.CoolDown(w.proxy)
 	w.blockRuns++
 	if w.blockRuns < blockStreak {

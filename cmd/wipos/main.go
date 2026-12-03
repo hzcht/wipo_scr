@@ -23,6 +23,7 @@ import (
 	"wipos/internal/queue"
 	"wipos/internal/rules"
 	"wipos/internal/site"
+	"wipos/internal/ui"
 )
 
 // proxyTuning builds the pool's options from the config. A free proxy that
@@ -54,6 +55,11 @@ func main() {
 		log.Fatalf("config: %v", err)
 	}
 	cfg.Log()
+
+	// One-time output-layout migration: legacy root-level outputs move into
+	// the results/ tree the config now points at. It runs before everything
+	// else touches those paths — including -reindex.
+	migrateOutputs(cfg)
 
 	// -reindex is a maintenance mode: rebuild the row dedupe index from the
 	// rows files and exit. None of the crawl machinery — proxies, playwright,
@@ -230,6 +236,8 @@ func main() {
 		log.Fatalf("load output files: %v", err)
 	}
 	q := queue.NewQueue(tasks, cfg.Threads, time.Duration(cfg.AllThreadsPauseDuration)*time.Second)
+	collected := &atomic.Int64{}
+	stats := newRunStats(queries, cfg.Mode, cfg.Threads, collected, q, pool, failed, short)
 	var wg sync.WaitGroup
 	deps := &Deps{
 		Cfg:       cfg,
@@ -242,13 +250,26 @@ func main() {
 		Failed:    failed,
 		Short:     short,
 		Sink:      sink,
-		Collected: &atomic.Int64{},
+		Collected: collected,
+		Stats:     stats,
 		Scripts:   Scripts(),
 		WG:        &wg,
 		Shards:    newShardGate(),
 	}
 
-	// (8) run
+	// (8) console. The dashboard takes the screen only here, once the last
+	// startup line has been written: a fatal during setup still reads as a
+	// normal error on a normal screen, and -reindex never sees it at all.
+	con := ui.NewConsole(os.Stdout, ui.Options{
+		Source:  stats,
+		TUI:     cfg.TUI,
+		Verbose: cfg.Verbose,
+	})
+	logFile.SetConsole(con)
+	con.Start()
+	defer con.Stop()
+
+	// (9) run
 	wg.Add(cfg.Threads)
 	for i := 0; i < cfg.Threads; i++ {
 		go ProcPages(deps, i)
@@ -256,6 +277,9 @@ func main() {
 	q.WaitAndClose()
 	wg.Wait()
 
+	// The dashboard owns the screen and would swallow the summary into its
+	// event panel: drop it first, then report on the normal screen.
+	con.Stop()
 	// queries, not tasks: a split run has tasks = queries x threads, and the
 	// collected counter only advances when a query is finished as a whole.
 	log.Printf("finished: %d/%d queries collected", deps.Collected.Load(), queries)

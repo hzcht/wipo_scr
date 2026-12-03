@@ -327,3 +327,24 @@ func TestSummaryFlagsASlowEndpoint(t *testing.T) {
 		t.Errorf("Summary does not flag the slow endpoint:\n%s", got)
 	}
 }
+
+// Status is the dashboard's view of the pool: how many endpoints exist and how
+// many can serve a request right now. Cooling down and over-budget endpoints
+// are not usable, and the two counts must never invert.
+func TestStatusCountsOnlyUsableEndpoints(t *testing.T) {
+	p := New([]string{"http://a:1", "http://b:2", "http://c:3"}, poolOpts(2, time.Hour))
+	if total, usable := p.Status(); total != 3 || usable != 3 {
+		t.Fatalf("fresh pool = %d/%d usable, want 3/3", usable, total)
+	}
+
+	p.CoolDown("http://a:1")
+	if total, usable := p.Status(); total != 3 || usable != 2 {
+		t.Errorf("after one cooldown = %d/%d usable, want 2/3", usable, total)
+	}
+
+	p.Fail("http://b:2")
+	p.Fail("http://b:2") // the second failure reaches max_fails: retired
+	if total, usable := p.Status(); total != 3 || usable != 1 {
+		t.Errorf("after a retired endpoint = %d/%d usable, want 1/3", usable, total)
+	}
+}

@@ -239,9 +239,21 @@ type Queue struct {
 	ch            chan Task
 	wg            sync.WaitGroup
 	live          atomic.Int64
-	pauseMu       sync.Mutex // guards pausedUntil only, never held across a wait
+	total         atomic.Int64 // tasks queued at start, the denominator of progress
+	done          atomic.Int64 // tasks in a terminal state
+	requeued      atomic.Int64 // requeues, the measure of how much time retries cost
+	pauseMu       sync.Mutex   // guards pausedUntil only, never held across a wait
 	pausedUntil   time.Time
 	pauseDuration time.Duration
+}
+
+// Progress is a snapshot of the queue's accounting for the dashboard.
+type Progress struct {
+	Total    int // tasks the run started with
+	Done     int // tasks in a terminal state
+	Queued   int // tasks waiting for a worker
+	Active   int // tasks in a worker's hands
+	Requeued int // times a task went back to the queue
 }
 
 // NewQueue buffers every task and counts the unfinished work.
@@ -252,6 +264,7 @@ func NewQueue(tasks []Task, workers int, pauseDuration time.Duration) *Queue {
 	}
 	q.wg.Add(len(tasks))
 	q.live.Store(int64(workers))
+	q.total.Store(int64(len(tasks)))
 	for _, t := range tasks {
 		q.ch <- t
 	}
@@ -283,11 +296,13 @@ func (q *Queue) waitUnpaused() {
 
 // Requeue puts an unfinished task back. It stays counted.
 func (q *Queue) Requeue(t Task) {
+	q.requeued.Add(1)
 	q.ch <- t
 }
 
 // Done marks one task terminally finished.
 func (q *Queue) Done() {
+	q.done.Add(1)
 	q.wg.Done()
 }
 
@@ -309,6 +324,25 @@ func (q *Queue) PauseAll() {
 
 // Len reports how many tasks are still in flight.
 func (q *Queue) Len() int { return len(q.ch) }
+
+// Progress snapshots the queue's accounting. Active is what the workers are
+// holding right now: total minus terminal minus still waiting, which includes
+// the tasks parked in a retry pause.
+func (q *Queue) Progress() Progress {
+	total, done := int(q.total.Load()), int(q.done.Load())
+	queued := len(q.ch)
+	active := total - done - queued
+	if active < 0 {
+		active = 0
+	}
+	return Progress{
+		Total:    total,
+		Done:     done,
+		Queued:   queued,
+		Active:   active,
+		Requeued: int(q.requeued.Load()),
+	}
+}
 
 // WorkerDown runs when a worker exits for good. Only the last one left drains
 // the channel, so a single worker dying does not throw away the whole queue.

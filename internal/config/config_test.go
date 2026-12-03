@@ -39,8 +39,23 @@ func TestDefaultsAreUsable(t *testing.T) {
 	if c.ProxyList != "proxy.lst" || c.Input != "task.txt" {
 		t.Errorf("unexpected defaults: input=%q proxy=%q", c.Input, c.ProxyList)
 	}
-	if c.PrefetchPages != 2 {
-		t.Errorf("prefetch_pages = %d, want the conservative default of 2", c.PrefetchPages)
+	if c.PrefetchPages != 3 {
+		t.Errorf("prefetch_pages = %d, want the default of 3", c.PrefetchPages)
+	}
+	// Every collected output belongs under results/: the counts, the rows and
+	// their sidecars, the resume state and the raw pages alike. Only inputs,
+	// logs and profiles stay in the working directory.
+	for name, path := range map[string]string{
+		"data_dir": c.DataDir,
+		"results":  c.ResultsFile,
+		"rows":     c.RowsFile,
+		"done":     c.DoneFile,
+		"failed":   c.FailedFile,
+		"short":    c.ShortFile,
+	} {
+		if !strings.HasPrefix(filepath.Clean(path), "results") {
+			t.Errorf("%s = %q, want it under results/", name, path)
+		}
 	}
 }
 
@@ -53,6 +68,8 @@ headless = true
 max_pages = 3
 save_pdf = true
 split_pages = true
+tui = false
+verbose = true
 `
 	c := parse(t, toml, "-threads", "2", "-rows-per-page", "60", "-headless=false", "-input", "from_flag.txt")
 	if c.Input != "from_flag.txt" {
@@ -79,6 +96,12 @@ split_pages = true
 	if !c.SplitPages {
 		t.Error("split_pages = false, want the TOML value to survive a run without that flag")
 	}
+	if c.TUI {
+		t.Error("tui = true, want the TOML value to switch the dashboard off")
+	}
+	if !c.Verbose {
+		t.Error("verbose = false, want the TOML value to survive a run without that flag")
+	}
 }
 
 func TestMissingConfigFileIsNotAnError(t *testing.T) {
@@ -93,8 +116,8 @@ func TestZeroAndFalseFlagsDoOverride(t *testing.T) {
 	// Zero and false are real values here: "no page cap" and "run with windows",
 	// which is what you need when a run behaves differently from the file's
 	// settings. A flag that was not typed at all must leave the file alone.
-	toml := "max_pages = 5\nsubmit_gap_ms = 3000\nheadless = true\nsplit_pages = true\n"
-	c := parse(t, toml, "-max-pages", "0", "-submit-gap", "0", "-headless=false", "-split-pages=false")
+	toml := "max_pages = 5\nsubmit_gap_ms = 3000\nheadless = true\nsplit_pages = true\ntui = true\n"
+	c := parse(t, toml, "-max-pages", "0", "-submit-gap", "0", "-headless=false", "-split-pages=false", "-tui=false")
 	if c.MaxPages != 0 {
 		t.Errorf("max_pages = %d, want 0 — every page", c.MaxPages)
 	}
@@ -106,6 +129,9 @@ func TestZeroAndFalseFlagsDoOverride(t *testing.T) {
 	}
 	if c.SplitPages {
 		t.Error("split_pages = true, want -split-pages=false to switch it off")
+	}
+	if c.TUI {
+		t.Error("tui = true, want -tui=false to switch it off")
 	}
 	// Untouched keys keep the file's values.
 	if c.RowsPerPage != DefaultConfig().RowsPerPage {

@@ -1,7 +1,44 @@
 # Changelog
 
-All notable changes to the Wisconsin IP collector are listed here, newest first.
+All notable changes to the WIPO Madrid Monitor collector are listed here, newest first.
 Each entry points at the commit that carried it.
+
+## 2026-12-03 — the console reports progress instead of transcribing the log
+
+### A dashboard on the terminal, every line in the file
+The run log is the diagnostic record and has to stay one: a measured 10-hour run
+wrote 134,000 lines — 63,000 of them one per collected page, 33,000 "no
+trademarks", 19,000 retries. Mirroring that stream to the console buried the only
+two things a person watching a multi-hour run needs: how far the run is, and
+which query each worker is on right now.
+
+- `internal/ui` owns the console now. On a terminal it draws a full-screen frame:
+  `queries` and `tasks` bars with done/total and percent, elapsed, rate and ETA,
+  collected pages and rows, blocks, rotations, usable proxies, one line per
+  worker with the current query name, attempt number, stage and how long that
+  stage has lasted, and a panel of the latest notable events. It refreshes once
+  a second on the alternate screen and restores the terminal on `Ctrl+C`.
+- `ui.Classify` decides what reaches the console: per-attempt, per-page,
+  per-proxy and browser-housekeeping lines are debug-only; shortfalls and
+  `failed-listed` are warnings, pinned above the routine tail so a flood cannot
+  push them off the screen. `-verbose` puts the debug lines back on the console.
+- `-tui=false` keeps the filtered plain stream. A redirected stdout never gets
+  escape sequences; it prints one `progress: ...` line every 30 seconds instead.
+- `logs/run.log` is untouched: the logger writes the file first and only then
+  hands the line to the console view.
+
+### Counters behind the frame
+- `queue.Queue.Progress` reports total, done, queued, active and requeued
+  tasks; a requeue cannot make the run look finished early.
+- `proxy.Pool.Status` reports the pool size and how many endpoints are usable
+  right now.
+- `cmd/wipos/stats.go` collects pages, rows, blocks and rotations as atomics;
+  every method tolerates a nil receiver, so the hand-built `Deps` literals in
+  tests keep working.
+
+Config: `tui` (default on; turns itself off when stdout is not a terminal) and
+`verbose` (default off). Docs: a README section on progress, and the DEVELOPER
+package map, invariants and debug notes.
 
 ## 2026-11-10 — the replay page walk stops waiting for itself
 

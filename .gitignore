@@ -1,4 +1,5 @@
 # Build output
+bin/
 wipos.exe
 
 # Runtime data

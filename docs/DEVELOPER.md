@@ -14,6 +14,7 @@ internal/proxy   — пул с EWMA-замером латенси, скейли�
 internal/queue   — таски, шардинг страниц, шард-гейт, done/failed хранилища
 internal/sink    — запись results.txt, trademarks.tsv, чекпоинты, дедуп
 internal/config  — TOML + флаги, валидация, логирование
+internal/ui      — консоль: дашборд прогресса, фильтр шума, plain-режим
 internal/rules   — файл errors.lst: маркеры "action@::@text" для авто-реакций
 ```
 
@@ -25,6 +26,7 @@ internal/rules   — файл errors.lst: маркеры "action@::@text" для
 4. **Прокси и браузер поворачиваются вместе** — тёплые куки живут только на своём IP.
 5. **Таймауты масштабируются** по EWMA латенси эндпоинта (`proxy.Pool.ScaleTimeout`).
 6. **Ватчдог — тишина, а не суммарное время**. Битится на каждом шаге/странице.
+7. **Консоль — представление, файл — запись**. `logs/run.log` получает каждую строку; `internal/ui` только решает, что из этого видит человек, и никогда не влияет на сбор.
 
 ## Добавление нового режима ошибки (как `KindAppError`)
 
@@ -45,10 +47,10 @@ internal/rules   — файл errors.lst: маркеры "action@::@text" для
 ## Сборка и проверки
 
 ```bash
-go build -o wipos.exe .
+go build -o bin/wipos.exe ./cmd/wipos
 go fmt ./...          # не `gofmt -w .`: та обходит и data/ с миллионами файлов
-go vet ./...
-go test ./... -timeout 180s
+go vet ./cmd/... ./internal/...
+go test ./cmd/... ./internal/... -timeout 180s   # `./...` ещё обходит results/ (36 ГБ): +2.5 мин на пустом месте
 # race не работает (нет gcc)
 # U+FFFD scan перед коммитом:
 #   Get-ChildItem -Recurse -Include *.go,*.md | % { if ([IO.File]::ReadAllText($_,[Text.Encoding]::UTF8).Contains([char]0xFFFD)) { $_.FullName } }
@@ -58,7 +60,8 @@ go test ./... -timeout 180s
 
 ## Отладка
 
-- Лог в `logs/run.log` (ротация 32 Мб, 5 файлов) + stdout.
+- Полный лог — `logs/run.log` (ротация 32 Мб, 5 файлов). Консоль — отдельное представление: `internal/ui` фильтрует шум и на терминале рисует дашборд.
+- Консоль фильтруется (`internal/ui`): ретраи, строки по страницам и пробы прокси идут только в `run.log`. `-verbose` возвращает их на консоль, `-tui=false` отключает дашборд, `-tui` на не-терминале игнорируется.
 - `WIPOS_TRACE=1` — логирует строки запросов.
 - `WIPOS_REPLAYVALIDATE=1` — прогоняет replay против `trademarks.tsv` (27 запросов / 1055 строк).
 - Артефакты реплея: `$env:TEMP\wipos_replayprobe\http_*.json` (сырые ответы).
@@ -71,11 +74,13 @@ go test ./... -timeout 180s
 - `navigate.go:waitOutcome` / `nextPage` / `gotoPage` — классификация **каждый опрос**. Не добавляйте ожиданий без неё.
 - `internal/replay/parse.go:rowFromDoc` — порядок приоритетов highlighting/doc/def **строго** как в бандле.
 - `internal/proxy/pool.go` — `ScaleTimeout`, `NoteSlow`, `SoftFail`/`Fail` неразрывно связаны с ватчдогом и `handle`.
+- `internal/ui/classify.go` — правила фильтра консоли. Новый шумный лог либо попадает под правило, либо остаётся только в `run.log`; предупреждения ищутся раньше debug-правил.
+- `cmd/wipos/stats.go` — счётчики дашборда. Методы обязаны терпеть nil: тесты собирают `Deps` литералами без `Stats`.
 
 ## CI-подобный чек-лист перед пушем
 
-- [ ] `go fmt ./...` / `go vet ./...` / `go test ./...` зелёные
-- [ ] `go build -o wipos.exe .` собирается
+- [ ] `go fmt ./...` / `go vet ./cmd/... ./internal/...` / `go test ./cmd/... ./internal/...` зелёные
+- [ ] `go build -o bin/wipos.exe ./cmd/wipos` собирается
 - [ ] Нет U+FFFD в исходниках
 - [ ] `AGENTS.md` обновлён (селекторы, протокол, прокси, режимы ошибок)
 - [ ] `README.md` / `DEVELOPER.md` в синхронизации с поведением

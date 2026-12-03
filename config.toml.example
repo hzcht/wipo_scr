@@ -132,3 +132,15 @@ errors_template = "errors.lst"
 
 # How long a pauseAll marker freezes every worker's intake.
 all_threads_pause_duration = 300
+
+# --- console ---------------------------------------------------------------
+
+# Draw the run's progress as a full-screen dashboard: queries and tasks done,
+# pages and rows collected, what every worker is doing, and the last notable
+# events. It turns itself off when stdout is not a terminal. logs/run.log gets
+# every line either way.
+tui = true
+
+# Keep the per-attempt and per-page lines on the console as well. Off means the
+# console shows progress and notable events only; the run log is unaffected.
+verbose = false

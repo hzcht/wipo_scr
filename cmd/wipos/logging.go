@@ -107,9 +107,47 @@ func (rw *rotatingWriter) rotateLocked() error {
 	return nil
 }
 
+// logMirror is where the standard logger writes: every line goes to the
+// rotating run file, and to whatever the console is at that moment — plain
+// stdout during startup, the progress dashboard once the crawl begins.
+//
+// The two sides are separate on purpose. The file is the complete record and
+// keeps every per-attempt and per-page line; the console is a view, so it
+// filters (see ui.Classify) and, on a terminal, redraws instead of scrolling.
+type logMirror struct {
+	file *rotatingWriter
+	mu   sync.Mutex
+	out  io.Writer
+}
+
+// Write appends to the run file first and then hands the line to the console.
+// A console write error is not reported: a closed terminal must not take the
+// collector down, and the file already has the line.
+func (m *logMirror) Write(p []byte) (int, error) {
+	n, err := m.file.Write(p)
+	m.mu.Lock()
+	out := m.out
+	m.mu.Unlock()
+	if out != nil {
+		_, _ = out.Write(p)
+	}
+	return n, err
+}
+
+// SetConsole replaces the console side. It is called once, when the run hands
+// the screen to the dashboard.
+func (m *logMirror) SetConsole(w io.Writer) {
+	m.mu.Lock()
+	m.out = w
+	m.mu.Unlock()
+}
+
+// Close releases the log file.
+func (m *logMirror) Close() error { return m.file.Close() }
+
 // setupLogging mirrors the standard logger into ./logs/run.log. It runs before
 // anything else so a crash during startup still leaves a trace.
-func setupLogging() (*rotatingWriter, error) {
+func setupLogging() (*logMirror, error) {
 	const logDir = "logs"
 	if err := os.MkdirAll(logDir, os.ModePerm); err != nil {
 		return nil, err
@@ -118,7 +156,8 @@ func setupLogging() (*rotatingWriter, error) {
 	if err != nil {
 		return nil, err
 	}
-	log.SetOutput(io.MultiWriter(os.Stdout, rw))
+	m := &logMirror{file: rw, out: os.Stdout}
+	log.SetOutput(m)
 	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
-	return rw, nil
+	return m, nil
 }

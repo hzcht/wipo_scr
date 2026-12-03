@@ -51,6 +51,17 @@ type Config struct {
 	// sweep is a native process scan, milliseconds each. 0 = off.
 	SweepSecs int64 `toml:"sweep_secs"`
 
+	// TUI draws the run's progress as a full-screen dashboard on the console:
+	// queries and tasks done, pages and rows collected, what every worker is
+	// doing right now, and the last notable events. It turns itself off when
+	// stdout is not a terminal, so a redirected run is unaffected. Either way
+	// logs/run.log keeps every line.
+	TUI bool `toml:"tui"`
+	// Verbose keeps the per-attempt and per-page lines on the console too. The
+	// console filter exists because a real run writes tens of thousands of
+	// them; the run log always has the full stream, verbose or not.
+	Verbose bool `toml:"verbose"`
+
 	// DoneFile is the append-only list of queries already collected: it is what
 	// makes a run resumable, and it has to stay put between runs.
 	DoneFile string `toml:"done_file"`
@@ -245,6 +256,8 @@ func DefaultConfig() Config {
 		RowsFile:     "results/trademarks.tsv",
 		RowsMaxBytes: 256 << 20, // 256 MiB
 		SweepSecs:    180,       // reap a leftover window within three minutes
+		TUI:          true,
+		Verbose:      false,
 		DoneFile:     "results/done.lst",
 		FailedFile:   "results/failed.lst",
 		ShortFile:    "results/short.lst",
@@ -328,6 +341,8 @@ func (c *Config) ParseFlags(fs *flag.FlagSet) {
 	rowsMaxBytes := fs.Int64("rows-max-bytes", 0, "rotate rows-file once it exceeds this many bytes (0 = never)")
 	reindex := fs.Bool("reindex", false, "rebuild the row dedupe index from the rows files and exit")
 	sweepSecs := fs.Int64("sweep-secs", 0, "seconds between background sweeps for leftover browser windows (0 = off)")
+	tui := fs.Bool("tui", true, "draw progress as a full-screen dashboard on a terminal (false = plain filtered log)")
+	verbose := fs.Bool("verbose", false, "keep per-attempt and per-page lines on the console (the run log always has them)")
 	doneFile := fs.String("done-file", "", "file with the queries already collected (makes a run resumable)")
 	failedFile := fs.String("failed-file", "", "file with the queries that ran out of attempts")
 	shortFile := fs.String("short-file", "", "file with the queries whose rows came up short of the count (re-walked next run)")
@@ -401,6 +416,10 @@ func (c *Config) ParseFlags(fs *flag.FlagSet) {
 			c.Reindex = *reindex
 		case "sweep-secs":
 			c.SweepSecs = *sweepSecs
+		case "tui":
+			c.TUI = *tui
+		case "verbose":
+			c.Verbose = *verbose
 		case "done-file":
 			c.DoneFile = *doneFile
 		case "failed-file":
@@ -575,6 +594,7 @@ func (c *Config) Log() {
 		c.ProxyLatencyRefMS, c.TimeoutScaleMin, c.TimeoutScaleMax, c.ProxyProbeURL)
 	log.Printf("config: errors_template=%s pause_all=%ds sweep_secs=%d (0 = off) short=%s",
 		c.ErrorsTemplate, c.AllThreadsPauseDuration, c.SweepSecs, c.ShortFile)
+	log.Printf("config: console[tui=%v verbose=%v] — logs/run.log keeps every line either way", c.TUI, c.Verbose)
 	log.Printf("config: pages %s..%s of every query%s%s", pageBound(c.StartPage), pageBound(c.EndPage),
 		pageNote(c.StartPage, c.EndPage), splitNote(c.SplitPages, c.Threads))
 }
